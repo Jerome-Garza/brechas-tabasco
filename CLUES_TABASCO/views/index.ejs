@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CLUES Tabasco - Top 5 Más Cercanos por Carretera</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    body {font-family:Arial;margin:0;background:#f4f6f9;min-height:100vh;padding:20px;}
+    .container {max-width:1400px;margin:auto;background:white;padding:35px;border-radius:25px;box-shadow:0 20px 60px rgba(0,0,0,0.15);}
+    h1 {text-align:center;color:#2c3e50;font-size:2.8em;margin-bottom:10px;}
+    p.subtitle {text-align:center;color:#555;font-size:20px;margin-bottom:30px;}
+    select {width:100%;padding:18px;font-size:19px;border-radius:15px;border:3px solid #3498db;margin:20px 0;background:white;}
+    #map {height:580px;border-radius:20px;margin:30px 0;box-shadow:0 12px 40px rgba(0,0,0,0.2);}
+    .info {display:flex;gap:25px;margin:40px 0;flex-wrap:wrap;}
+    .card {flex:1;min-width:320px;padding:35px;border-radius:25px;color:white;text-align:center;box-shadow:0 12px 30px rgba(0,0,0,0.3);}
+    .actual {background:linear-gradient(135deg,#3498db,#2980b9);}
+    .cercana {background:linear-gradient(135deg,#e74c3c,#c0392b);}
+    button {display:block;margin:50px auto;padding:25px 90px;font-size:32px;background:#27ae60;color:white;border:none;border-radius:30px;cursor:pointer;font-weight:bold;}
+    button:hover {background:#219a52;transform:scale(1.05);}
+
+    /* TABLA DEL TOP 5 */
+    .top5 {margin-top:50px;}
+    .top5 h2 {text-align:center;color:#2c3e50;margin-bottom:20px;}
+    table {width:100%;border-collapse:collapse;background:white;box-shadow:0 10px 30px rgba(0,0,0,0.1);border-radius:15px;overflow:hidden;}
+    th {background:#2c3e50;color:white;padding:18px;text-align:center;font-size:18px;}
+    td {padding:18px;text-align:center;border-bottom:1px solid #eee;font-size:17px;}
+    tr:nth-child(even) {background:#f8f9fa;}
+    tr:hover {background:#e3f2fd;transform:scale(1.01);transition:all 0.2s;}
+    .rank {font-weight:bold;font-size:24px;color:#e74c3c;}
+    .gold {color:#f1c40f;}
+    .silver {color:#95a5a6;}
+    .bronze {color:#e67e22;}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>CLUES Tabasco</h1>
+    <p class="subtitle">Selecciona tu unidad y ve el <strong>TOP 5 más cercanos por carretera real</strong></p>
+
+    <select id="cluesSelect">
+      <% clues.forEach(c => { %>
+        <option value="<%= c.clues %>"><%= c.clues %> - <%= c.nombre_hospital %></option>
+      <% }) %>
+    </select>
+
+    <div id="map"></div>
+
+    <div class="info">
+      <div class="card actual" id="cardActual">Cargando tu CLUES...</div>
+      <div class="card cercana" id="cardCercana">Calculando la más cercana...</div>
+    </div>
+
+    <button onclick="abrirMaps()">ABRIR RUTA EN GOOGLE MAPS</button>
+
+    <!-- TOP 5 MÁS CERCANOS -->
+    <div class="top5">
+      <h2>Top 5 Hospitales Más Cercanos por Carretera</h2>
+      <table id="top5Table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>CLUES</th>
+            <th>Hospital</th>
+            <th>Distancia</th>
+            <th>Tiempo en carro</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- Se llena con JavaScript -->
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const clues = <%- JSON.stringify(clues || []) %>;
+    let map = null;
+    let actual = null;
+    let masCercana = null;
+    let top5 = [];
+
+    const actualizar = async () => {
+      actual = clues.find(c => c.clues === document.getElementById("cluesSelect").value);
+      if (!actual) return;
+
+      document.getElementById("cardActual").innerHTML = `
+        <h2>TU CLUES</h2><h1>${actual.clues}</h1><p>${actual.nombre_hospital}</p>
+      `;
+
+      document.getElementById("cardCercana").innerHTML = `<h2>CALCULANDO TOP 5...</h2><p>Usando rutas reales (OSRM)</p>`;
+
+      top5 = [];
+
+      for (const c of clues) {
+        if (c.clues === actual.clues) continue;
+
+        try {
+          const url = `https://router.project-osrm.org/route/v1/driving/${actual.longitud},${actual.latitud};${c.longitud},${c.latitud}?overview=full&geometries=geojson`;
+          const res = await fetch(url);
+          const data = await res.json();
+
+          if (data.routes && data.routes[0]) {
+            const ruta = data.routes[0];
+            top5.push({
+              hospital: c,
+              distancia: (ruta.distance / 1000).toFixed(1),
+              tiempo: Math.round(ruta.duration / 60),
+              coordenadas: ruta.geometry.coordinates
+            });
+          }
+        } catch(e) {}
+      }
+
+      // Ordenar por distancia
+      top5.sort((a, b) => a.distancia - b.distancia);
+      top5 = top5.slice(0, 5); // Solo top 5
+      masCercana = top5[0]?.hospital || null;
+
+      // Actualizar tarjeta principal
+      if (masCercana) {
+        document.getElementById("cardCercana").innerHTML = `
+          <h2>1ER LUGAR</h2><h1>${masCercana.clues}</h1>
+          <p>${masCercana.nombre_hospital}<br>
+          <b style="font-size:28px;">${top5[0].distancia} km • ${top5[0].tiempo} min</b></p>
+        `;
+      }
+
+      // LLENAR TABLA TOP 5
+      const tbody = document.querySelector("#top5Table tbody");
+      tbody.innerHTML = top5.map((item, i) => `
+        <tr>
+          <td class="rank ${i===0?'gold':i===1?'silver':i===2?'bronze':''}">#${i+1}</td>
+          <td><strong>${item.hospital.clues}</strong></td>
+          <td>${item.hospital.nombre_hospital}</td>
+          <td><strong>${item.distancia} km</strong></td>
+          <td><strong>${item.tiempo} min</strong></td>
+        </tr>
+      `).join('');
+
+      // MAPA
+      if (!map) {
+        map = L.map('map').setView([actual.latitud, actual.longitud], 10);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png').addTo(map);
+      }
+
+      map.eachLayer(l => { if (l.options?.pane === 'markerPane' || l instanceof L.Polyline) map.removeLayer(l); });
+
+      // Marcador TU CLUES
+      L.marker([actual.latitud, actual.longitud], {
+        icon: L.divIcon({html: `<div style="background:#3498db;color:white;padding:15px 30px;border-radius:40px;font-weight:bold;font-size:20px;">TU CLUES</div>`, iconSize: [200,60]})
+      }).addTo(map).bindPopup(`<b>${actual.clues}</b><br>${actual.nombre_hospital}`).openPopup();
+
+      // Marcador del #1
+      if (masCercana) {
+        L.marker([masCercana.latitud, masCercana.longitud], {
+          icon: L.divIcon({html: `<div style="background:#e74c3c;color:white;padding:20px 40px;border-radius:60px;font-weight:bold;font-size:26px;">#1<br>${top5[0].distancia} km</div>`, iconSize: [240,100]})
+        }).addTo(map).bindPopup(`<b>${masCercana.clues}</b><br>${masCercana.nombre_hospital}`);
+
+        // RUTA REAL DEL #1
+        const ruta = top5[0].coordenadas.map(c => [c[1], c[0]]);
+        L.polyline(ruta, {color: '#e74c3c', weight: 10, opacity: 0.9}).addTo(map);
+        map.fitBounds(ruta, {padding: [50,50]});
+      }
+    };
+
+    const abrirMaps = () => {
+      if (actual && masCercana) {
+        window.open(`https://www.google.com/maps/dir/${actual.latitud},${actual.longitud}/${masCercana.latitud},${masCercana.longitud}`, '_blank');
+      }
+    };
+
+    document.getElementById("cluesSelect").addEventListener("change", actualizar);
+    actualizar();
+  </script>
+</body>
+</html>
